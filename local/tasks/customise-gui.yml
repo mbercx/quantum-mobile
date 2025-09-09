@@ -55,7 +55,7 @@
 - name: create desktop shortcut to QM homepage
   copy:
     dest: "${HOME}/Desktop/homepage.desktop"
-    mode: "0644"
+    mode: "0755"
     content: |
       [Desktop Entry]
       Encoding=UTF-8
@@ -64,3 +64,7 @@
       Exec={{ vm_browser }} "{{ qm_homepage }}"
       Icon=/usr/share/icons/quantum-mobile-logo.png
       Type=Application
+
+- name: Mark the desktop shortcut as trusted
+  command: >
+    gio set "{{ ansible_env.HOME }}/Desktop/homepage.desktop" metadata::trusted true

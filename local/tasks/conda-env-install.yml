@@ -7,6 +7,13 @@
     env: "{{ conda_env }}"
     packages: "{{ code_packages }}"
 
+- name: Add Ansible block to .bashrc
+  blockinfile:
+    path: "{{ ansible_env.HOME }}/.bashrc"
+    marker: "## {mark} ANSIBLE MANAGED BLOCK ({{ conda_env }})"
+    block: |
+      export PATH=$PATH:~/.conda/envs/{{ conda_env }}/bin
+
 - name: Retrieve list of core packages in {{ conda_env }} env
   tags: [code-envs]
   become: true

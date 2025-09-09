@@ -39,11 +39,12 @@ Select the following:
 - Virtualize
 - Operating system: Select Custom -> Other, then use "Browse" to find the ISO image and continue.
 - select the following hardware/storage settings: 4096MB RAM (default), 4 CPU cores and 64GB disk space (default).
+- Ignore the shared directory path, we won't be using it.
 
 Next, **create** (be careful not delete the existing one, it is used for connecting the internet) a new network setting with type "Emulated VLAN" and forward port 22 to 2200 of localhost so you can ssh to VM from localhost.
 Check [here](https://github.com/utmapp/UTM/discussions/2465#discussioncomment-6931047) for detailed instructions.
 
-<img src="images/utm_ports_mapping.png" width="350px">
+<img src="images/utm_ports_mapping.png" width="550px">
 
 Finally. run the VM and follow the installation instructions.
 In most steps you can take the default option, keeping in mind the following exceptions:

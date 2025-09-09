@@ -1,0 +1,191 @@
+- name: Prepare for VM build
+
+  hosts: "{{ build_hosts | default('vagrant-ssh') }}"
+  gather_facts: false
+
+  pre_tasks:
+
+  - name: test configuration
+    tags: [init]
+    debug:
+      msg: RUNNING PLAYBOOK FOR '{{ vm_name }}' VERSION '{{ vm_version }}'
+
+  - name: testing ansible environment
+    tags: [init]
+    debug:
+      msg: Connecting to host '{{ inventory_hostname }}' as user '{{ ansible_user }}'
+
+  - name: Install linux-headers-generic for guest-additions
+    tags: [init]
+    when: "inventory_hostname.startswith('vagrant')"
+    become: true
+    apt:
+      cache_valid_time: 86400  # One day
+      name:
+      - linux-headers-generic
+
+  - name: Make local dist folder
+    tags: [init]
+    local_action:
+      module: file
+      state: directory
+      path: "{{ local_dist_folder }}/"
+    when: release_notes_locally is defined and release_notes_locally
+
+- name: Build VM
+  hosts: "{{ build_hosts | default('vagrant-ssh') }}"
+
+  tasks:
+
+  # Generic Tasks
+  # These tasks are run for any VM build, regardless of the software installed
+  # They setup the VM user, commandline interface, and (optionally) desktop GUI
+
+  - name: Update system package managers (apt, pip)
+    tags: [init]
+    include_tasks: local/tasks/ensure-apt-pip.yml
+
+  - name: "Add QM user '{{ vm_user }}'"
+    tags: [add_user, ci_test]
+    import_tasks: local/tasks/add-qm-user.yml
+
+  - name: "Add release notes section for the operating system"
+    tags: [release_notes]
+    import_tasks: local/tasks/release-notes-system.yml
+
+  - name: Customise bash terminal for QM
+    tags: [customise-bash]
+    become: true
+    become_user: "{{ vm_user }}"
+    import_tasks: local/tasks/customise-bash.yml
+
+  - name: Add desktop GUI
+    tags: [ubuntu_desktop]
+    when: not vm_headless
+    import_role:
+      name: ansible-role-ubuntu-desktop
+    vars:
+      ubuntu_desktop_vm_user: "{{ vm_user }}"
+      ubuntu_desktop_browser: "{{ vm_browser }}"
+      ubuntu_desktop_wm_package: "{{ vm_wm_package }}"
+
+  - name: Customise GUI for QM
+    tags: [customise-gui]
+    when: not vm_headless
+    become: true
+    become_user: "{{ vm_user }}"
+    import_tasks: local/tasks/customise-gui.yml
+    vars:
+      bg_image: "quantum-mobile-bg.svg"
+
+  - name: Setup QM to run simulations
+    tags: [simsetup]
+    import_tasks: local/tasks/simulation-setup.yml
+
+  - name: "Add user README"
+    tags: [add_readme]
+    become: true
+    become_user: "{{ vm_user }}"
+    template:
+      src: local/tasks/files/README-qeapp.md.j2
+      dest: "{{ readme_vm_path }}"
+    vars:
+      software_urls:
+        Quantum ESPRESSO: http://www.quantum-espresso.org/
+        Quantum ESPRESSO App: https://aiidalab-qe.readthedocs.io/
+
+  # Build Specific Tasks
+  # These tasks can be customised for specific VM builds,
+  # depending on the software one requires to be installed
+
+  # # TODO control version
+  # # could install with conda, but how to set up the systemd service?
+  - name: install RabbitMQ server service
+    tags: [rabbitmq]
+    become: true
+    become_user: "{{ root_user }}"
+    import_tasks: local/tasks/rabbitmq.yml
+
+  # # TODO control version
+  # # could install with conda, but how to set up the systemd service?
+  - name: install PostrgeSQL server service
+    tags: [postgresql]
+    become: true
+    become_user: "{{ root_user }}"
+    import_tasks: local/tasks/postgresql.yml
+
+  - name: install conda+mamba
+    tags: [conda]
+    import_role:
+      name: chrisjsewell.conda.user_install
+    become: true
+    become_user: "{{ vm_user }}"
+    vars:
+      conda_folder: "~/.conda"
+      conda_installer_url: https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-24.11.2-1-Linux-aarch64.sh
+      conda_installer_checksum: sha256:ef4e191fc6843f343d51b31310d36eacbc1de2899ea233190ff63188ffe30894
+      conda_activate_alias: workon
+
+  - name: Install code environment
+    tags: [code-envs]
+    # TODO ideally this would be import_tasks, but then we can't use loop
+    include_tasks: local/tasks/conda-env-install.yml
+    vars:
+      conda_env: "{{ item.name }}"
+      code_packages: "{{ item.pkgs }}"
+      # TODO allow for `conda env config vars set` to be used,
+      # e.g. for export OMP_NUM_THREADS=1
+    loop:
+    # note here we specify exact versions of libxc/openmpi/mpich
+    # this is because we want conda to re-use as many packages as possible
+    # since re-used packages do not incur more disk memory usage
+    # - {name: abinit, pkgs: [abinit, libxc=7.0.0, openmpi=4.1.6]}
+    # - {name: bigdft, pkgs: [bigdft-suite=1.9, libxc=4.3.4, mpich=4.0.3]}
+    # - {name: cp2k, pkgs: [cp2k=9.*=*openmpi*, libxc=5.2.3, openmpi=4.1.2]}
+    # - {name: fleur, pkgs: [fleur=6, libxc=5.2.3, openmpi=4.1.2]}
+    - {name: nwchem, pkgs: [nwchem=7.2, libxc, openmpi]}
+    - {name: qespresso, pkgs: [qe=7.4, libxc=7.0.0, openmpi=4.1.6]}
+    # - {name: siesta, pkgs: [siesta=4.*=mpi*, libxc=5.2.3, openmpi=4.1.2]}
+    # - {name: yambo, pkgs: [yambo=5, libxc=5.2.3, openmpi=4.1.2]}
+    # - {name: wannier90, pkgs: [wannier90=3.1, libxc=7.0.0, openmpi=4.1.6]}
+    # - {name: visualise, pkgs: [jmol, gnuplot, cif2cell, python=3.9]}
+    loop_control:
+      label: "{{ item.name }}"
+
+  - name: Set up AiiDA environment
+    tags: [environment]
+    become: true
+    become_user: "{{ vm_user }}"
+    import_tasks: local/tasks/aiida-conda-env.yml
+    vars:
+      conda_env: "{{ aiida_conda_env }}"
+      aiida_packages:
+      - python=3.11
+      - pip
+      - aiida-core=2
+      # - aiida-core.notebook
+      # - aiida-abinit=0.4
+      # - aiida-cp2k=2
+      - aiida-quantumespresso=4
+      # - aiida-nwchem=2
+      # - aiida-siesta=2
+      # - aiida-pseudo=1
+      # - ipykernel
+      # - jupyterlab
+      # - jupyterlab-tour
+      # - jupyterlab-spellchecker
+      # - mamba_gator  # Provides Conda/Mamba management as a standalone application or as extension for JupyterLab.
+
+  post_tasks:
+
+  # These break idempotency,
+  # so only run once all other tasks have completed
+
+  - name: "Clean caches"
+    tags: [never, cleanup]
+    import_tasks: local/tasks/clean-caches.yml
+
+  - name: "Remove {{ build_dir }} content"
+    tags: [never, cleanup]
+    become: true
+    command: rm -rf {{ build_dir }}/*
